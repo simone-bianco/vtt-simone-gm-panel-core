@@ -11,6 +11,7 @@ Core host and public feature registry for the modular Simone GM Panel.
 - Hosts the GM-only ApplicationV2 panel.
 - Provides the versioned feature registry API.
 - Persists window position, collapsed state, and active feature.
+- Moves the active feature into a movable internal Foundry window or a native browser pop-out. Three compact icon-only controls in the window header (immediately before Foundry's vertical ellipsis) detach inside Foundry, open the native browser window, and reattach every window. Detached tabs remain visible and focus their window. Closing the window docks its feature; Reattach All docks every feature. Internal window geometry is remembered per user/world/feature.
 - Shows selected scene tokens below every feature, including when Sounds is disabled.
 - Clicking a selected token's icon centers the canvas on it. Selection updates only this footer.
 

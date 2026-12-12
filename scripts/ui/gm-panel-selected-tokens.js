@@ -1,5 +1,19 @@
 import { error } from "../debug.js";
 
+/** Delegate token-chip focus clicks for one rendered surface root. */
+export function bindSelectedTokenActions(root, { panToToken }) {
+  if (typeof root?.addEventListener !== "function") return () => {};
+  const click = (event) => {
+    const target = event?.target;
+    const button = typeof target?.closest === "function" ? target.closest('[data-action="pan-to-token"]') : null;
+    if (!button || (typeof root.contains === "function" && !root.contains(button))) return;
+    event.preventDefault();
+    void panToToken(button.dataset.tokenUuid);
+  };
+  root.addEventListener("click", click);
+  return () => root.removeEventListener("click", click);
+}
+
 export class GmPanelSelectedTokens {
   #app;
   #hooks = [];
@@ -40,14 +54,9 @@ export class GmPanelSelectedTokens {
 
   bind(element) {
     this.#cleanup?.();
-    const click = (event) => {
-      const button = event.target.closest('[data-action="pan-to-token"]');
-      if (!button || !element.contains(button)) return;
-      event.preventDefault();
-      void this.panToToken(button.dataset.tokenUuid);
-    };
-    element.addEventListener("click", click);
-    this.#cleanup = () => element.removeEventListener("click", click);
+    this.#cleanup = bindSelectedTokenActions(element, {
+      panToToken: (uuid) => this.panToToken(uuid),
+    });
   }
 
   deactivate() {
@@ -59,7 +68,7 @@ export class GmPanelSelectedTokens {
   }
 
   async panToToken(uuid) {
-    if (!this.#hooks.length || !canvas.ready || !this.#app.rendered || typeof uuid !== "string" || !uuid.trim()) return;
+    if (!this.#hooks.length || !canvas.ready || typeof uuid !== "string" || !uuid.trim()) return;
     try {
       const token = await foundry.utils.fromUuid(uuid.trim());
       if (!this.#hooks.length || !canvas.ready) return;
@@ -74,12 +83,18 @@ export class GmPanelSelectedTokens {
   }
 
   #scheduleRefresh() {
-    if (!this.#app.rendered || this.#timer !== null) return;
+    if (this.#timer !== null) return;
+    if (!this.#isVisible()) return;
     this.#timer = setTimeout(() => {
       this.#timer = null;
-      if (!this.#hooks.length || !this.#app.rendered) return;
-      void this.#app.render({ parts: ["selectedTokens"] })
+      if (!this.#hooks.length || !this.#isVisible()) return;
+      const refresh = this.#app.refreshSelection();
+      void Promise.resolve(refresh)
         .catch((cause) => error("Failed to refresh selected tokens", cause));
     }, 0);
+  }
+
+  #isVisible() {
+    return this.#app.rendered === true || this.#app.hasDetachedSurfaces === true;
   }
 }

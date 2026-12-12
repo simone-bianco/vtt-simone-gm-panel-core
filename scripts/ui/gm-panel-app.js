@@ -7,11 +7,18 @@ import { debug, error, isDebugEnabled, warn } from "../debug.js";
 import { getPanelState, setPanelState } from "../settings.js";
 import { sanitizePosition } from "./gm-panel-position.js";
 import { getContentElement, getFrameElement, getHeaderElement } from "./gm-panel-app-dom.js";
+import { insertHeaderControls, syncHeaderControls } from "./gm-panel-header-controls.js";
+import { FEATURE_PARTS } from "./gm-panel-parts.js";
 import { GmPanelSelectedTokens } from "./gm-panel-selected-tokens.js";
+import { GmPanelSurfaceWindows } from "./gm-panel-surface-window.js";
 
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 const renderTemplate = foundry.applications.handlebars.renderTemplate;
 const isSelectionRender = (options) => options.parts?.length === 1 && options.parts[0] === "selectedTokens";
+
+function closestFrom(target, selector) {
+  return typeof target?.closest === "function" ? target.closest(selector) : null;
+}
 
 export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static get DEFAULT_OPTIONS() {
@@ -35,24 +42,17 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     navigation: {
       template: "modules/simone-gm-panel/templates/tab-navigation.hbs",
     },
-    content: {
-      template: "modules/simone-gm-panel/templates/feature-content.hbs",
-      scrollable: [""],
-    },
-    footer: {
-      template: "modules/simone-gm-panel/templates/feature-footer.hbs",
-    },
-    selectedTokens: {
-      template: "modules/simone-gm-panel/templates/selected-tokens-footer.hbs",
-    },
+    ...FEATURE_PARTS,
   };
 
   #registry;
+  #surfaces;
   #activeFeatureId = null;
   #collapsed = false;
   #activatedFeatureIds = new Set();
   #featureCleanups = new Map();
   #boundFeatureCleanup = null;
+  #focusPending = true;
   #navigationCleanup = null;
   #headerCleanup = null;
   #selectedTokens = new GmPanelSelectedTokens(this);
@@ -62,6 +62,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     super(options);
     if (!registry) throw new Error("Simone GM Panel requires a feature registry");
     this.#registry = registry;
+    this.#surfaces = new GmPanelSurfaceWindows(this);
     const state = getPanelState();
     this.#activeFeatureId = state.activeFeatureId;
     this.#collapsed = state.collapsed === true;
@@ -71,12 +72,110 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     return game.i18n.localize(MODULE_TITLE_KEY);
   }
 
+  get hasDetachedSurfaces() {
+    return this.#surfaces.size > 0;
+  }
+
+  getFeature(featureId) {
+    return this.#registry.getFeature(featureId);
+  }
+
+  isFeatureDetached(featureId) {
+    const normalized = typeof featureId === "string" ? featureId.trim() : "";
+    return this.#surfaces.has(normalized);
+  }
+
+  getSelectedTokens() {
+    return this.#selectedTokens.collect();
+  }
+
+  panToToken(uuid) {
+    return this.#selectedTokens.panToToken(uuid);
+  }
+
+  getSurfaceServices(featureId) {
+    return this.#createHostServices(featureId);
+  }
+
+  async prepareFeatureView(feature) {
+    const featureContext = await feature.prepareContext(this.#createHostContext(feature.id));
+    const normalizedContext = featureContext && typeof featureContext === "object"
+      ? { ...featureContext }
+      : {};
+    normalizedContext.tab = {
+      id: feature.id,
+      group: "primary",
+      active: true,
+      cssClass: "active",
+      label: feature.labelKey,
+    };
+    return {
+      featureHtml: await renderTemplate(feature.template, normalizedContext),
+      footerHtml: feature.footerTemplate
+        ? await renderTemplate(feature.footerTemplate, normalizedContext)
+        : "",
+    };
+  }
+
+  notifyDetachUnavailable() {
+    ui.notifications?.error(game.i18n.localize("SIMONE_GM_PANEL.Notifications.MissingCore"));
+  }
+
+  async detachFeature(featureId, mode = "internal") {
+    const normalized = typeof featureId === "string" ? featureId.trim() : "";
+    if (!normalized || !this.#registry.getFeature(normalized)) return this;
+    await this.#surfaces.detach(normalized, mode);
+    return this;
+  }
+
+  async reattachFeature(featureId) {
+    const normalized = typeof featureId === "string" ? featureId.trim() : "";
+    if (!normalized || !this.#registry.getFeature(normalized)) return this;
+    await this.#surfaces.reattach(normalized);
+    return this;
+  }
+
+  async reattachAllFeatures() {
+    await this.#surfaces.reattachAll();
+    return this;
+  }
+
+  async focusDetachedFeature(featureId) {
+    const normalized = typeof featureId === "string" ? featureId.trim() : "";
+    this.#surfaces.focus(normalized);
+    return this;
+  }
+
+  async refreshDetachedFeature(featureId) {
+    const normalized = typeof featureId === "string" ? featureId.trim() : "";
+    await this.#surfaces.refresh(normalized);
+    return this;
+  }
+
+  async refreshDetachedSurfaces() {
+    await this.#surfaces.refreshAll();
+    return this;
+  }
+
+  async refreshSelection() {
+    await this.#surfaces.refreshSelection();
+    if (this.rendered) await this.render({ parts: ["selectedTokens"] });
+  }
+
   _getHeaderControls() {
     return super._getHeaderControls().filter((control) => !["close", "minimize"].includes(control.action));
   }
 
+  async _renderFrame(options) {
+    const frame = await super._renderFrame(options);
+    insertHeaderControls(frame, this.#headerControlLabels());
+    this.#syncHeaderControls(frame);
+    return frame;
+  }
+
   async _prepareContext(options) {
     if (isSelectionRender(options)) return { selectedTokens: this.#selectedTokens.collect() };
+    if (options.isFirstRender) this.#surfaces.resume();
     await this.#cleanupBoundFeature();
     this.#registry.freeze();
     this.#normalizeActiveFeature();
@@ -84,6 +183,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
     const context = await super._prepareContext(options);
     const features = this.#registry.getFeatures();
+    const dockedFeatures = features.filter((feature) => !this.#surfaces.has(feature.id));
     const active = this.#registry.getFeature(this.#activeFeatureId);
 
     context.tabs = features.map((feature) => ({
@@ -91,29 +191,29 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
       label: feature.labelKey,
       icon: feature.icon,
       active: feature.id === this.#activeFeatureId,
+      detached: this.#surfaces.has(feature.id),
     }));
     context.activeFeatureId = this.#activeFeatureId;
-    context.hasFeatures = features.length > 0;
-    context.emptyState = game.i18n.localize("SIMONE_GM_PANEL.EmptyState");
+    context.hasFeatures = dockedFeatures.length > 0;
+    context.hasDetached = this.#surfaces.size > 0;
+    context.canDetach = Boolean(active) && !this.#surfaces.has(active.id);
+    context.emptyState = game.i18n.localize(
+      features.length > 0 && dockedFeatures.length === 0
+        ? "SIMONE_GM_PANEL.Detached.Empty"
+        : "SIMONE_GM_PANEL.EmptyState",
+    );
     context.featureHtml = "";
     context.footerHtml = "";
 
-    if (active) {
-      const featureContext = await active.prepareContext(this.#createHostContext());
-      const normalizedContext = featureContext && typeof featureContext === "object"
-        ? { ...featureContext }
-        : {};
-      normalizedContext.tab = {
-        id: active.id,
-        group: "primary",
-        active: true,
-        cssClass: "active",
-        label: active.labelKey,
-      };
-      context.featureHtml = await renderTemplate(active.template, normalizedContext);
-      if (active.footerTemplate) {
-        context.footerHtml = await renderTemplate(active.footerTemplate, normalizedContext);
-      }
+    if (active && dockedFeatures.includes(active)) {
+      // Freeze the identity of the content being prepared: async feature
+      // preparation must never bind whichever tab happens to be active later.
+      context.preparedFeatureId = active.id;
+      const view = await this.prepareFeatureView(active);
+      context.featureHtml = view.featureHtml;
+      context.footerHtml = view.footerHtml;
+    } else {
+      context.preparedFeatureId = null;
     }
 
     context.selectedTokens = this.#selectedTokens.collect();
@@ -129,20 +229,43 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     this.#selectedTokens.activate();
     if (this.element instanceof HTMLElement) this.#selectedTokens.bind(this.element);
     this.#applyCollapsedState();
+    this.#syncHeaderControls(this.element);
 
-    const active = this.#registry.getFeature(this.#activeFeatureId);
-    if (active && this.element instanceof HTMLElement) {
-      const cleanup = await active.bind(this.element, this.#createHostServices(active.id));
+    // Bind the feature whose context produced this DOM, never a newer active id.
+    const preparedId = typeof context?.preparedFeatureId === "string" ? context.preparedFeatureId : null;
+    const prepared = preparedId ? this.#registry.getFeature(preparedId) : null;
+    if (prepared && prepared.id === this.#activeFeatureId && !this.#surfaces.has(prepared.id) && this.element instanceof HTMLElement) {
+      const cleanup = await prepared.bind(this.element, this.#createHostServices(prepared.id));
       if (typeof cleanup === "function") this.#boundFeatureCleanup = cleanup;
     }
 
-    this.bringToFront();
+    if (this.#focusPending) {
+      this.#focusPending = false;
+      this.bringToFront();
+    }
     debug("Panel rendered", { activeFeatureId: this.#activeFeatureId, collapsed: this.#collapsed });
   }
 
-  async _onClose(options) {
-    this.#selectedTokens.deactivate();
+  async close(options = {}) {
+    try {
+      return await this.#surfaces.closeHost(() => super.close(options));
+    } catch (cause) {
+      // A failed surface close aborts the host close; stay usable for a retry.
+      this.#surfaces.resume();
+      debug("GM Panel close aborted", cause);
+      return this;
+    }
+  }
+
+  async _preClose(options) {
+    const confirmed = await this.#surfaces.closeAll();
+    if (!confirmed) {
+      this.#surfaces.resume();
+      ui.notifications?.error(game.i18n.localize("SIMONE_GM_PANEL.Notifications.CloseBlocked"));
+      throw new Error("GM Panel close aborted: a detached surface is still open");
+    }
     await this.#cleanupBoundFeature();
+    this.#selectedTokens.deactivate();
     this.#detachCoreListeners();
 
     const features = this.#registry.getFeatures().slice().reverse();
@@ -158,7 +281,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     this.#activatedFeatureIds.clear();
 
     await this.#persistState();
-    return super._onClose(options);
+    return super._preClose(options);
   }
 
   setPosition(position) {
@@ -167,15 +290,35 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     return next;
   }
 
+  async restoreFeature(featureId) {
+    if (!this.rendered || this.#surfaces.has(featureId)) return this;
+    this.#activeFeatureId = featureId;
+    await this.#persistState();
+    // A restored tab is content recovery, never an explicit focus request.
+    await this.render();
+    return this;
+  }
+
+  /** Explicit user/open request: the next render may raise the host window. */
+  focusOnNextRender() {
+    this.#focusPending = true;
+    return this;
+  }
+
   async selectFeature(featureId) {
     const normalized = typeof featureId === "string" ? featureId.trim() : "";
     if (!normalized || !this.#registry.getFeature(normalized)) {
       throw new Error(`Unknown GM Panel feature: ${String(featureId)}`);
     }
-    if (normalized === this.#activeFeatureId) return this;
+    if (this.#surfaces.has(normalized)) {
+      this.#surfaces.focus(normalized);
+      return this;
+    }
+    this.#focusPending = true;
+    if (normalized === this.#activeFeatureId) return this.render();
     this.#activeFeatureId = normalized;
     await this.#persistState();
-    await this.render({ force: true });
+    await this.render({ force: !this.rendered });
     return this;
   }
 
@@ -187,8 +330,9 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
   #normalizeActiveFeature() {
     const features = this.#registry.getFeatures();
-    if (this.#activeFeatureId && features.some((feature) => feature.id === this.#activeFeatureId)) return;
-    this.#activeFeatureId = features[0]?.id ?? null;
+    const docked = features.filter((feature) => !this.#surfaces.has(feature.id));
+    if (this.#activeFeatureId && docked.some((feature) => feature.id === this.#activeFeatureId)) return;
+    this.#activeFeatureId = docked[0]?.id ?? null;
   }
 
   async #activateFeatures() {
@@ -199,10 +343,10 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     }
   }
 
-  #createHostContext() {
+  #createHostContext(featureId = this.#activeFeatureId) {
     return {
       isGM: game.user?.isGM === true,
-      activeFeatureId: this.#activeFeatureId,
+      activeFeatureId: this.#surfaces.has(featureId) ? featureId : this.#activeFeatureId,
       i18n: {
         localize: (key) => game.i18n.localize(key),
         format: (key, data) => game.i18n.format(key, data),
@@ -213,7 +357,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
   #createHostServices(featureId) {
     const services = {
-      requestRender: () => this.render({ force: true }),
+      requestRender: () => this.#requestFeatureRender(featureId),
       panToToken: (uuid) => this.#selectedTokens.panToToken(uuid),
       registerCleanup: (cleanup) => {
         if (typeof cleanup !== "function") return;
@@ -227,7 +371,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     };
     Object.defineProperty(services, "activeFeatureId", {
       enumerable: true,
-      get: () => this.#activeFeatureId,
+      get: () => (this.#surfaces.has(featureId) ? featureId : this.#activeFeatureId),
     });
     Object.defineProperty(services, "selectedTokens", {
       enumerable: true,
@@ -236,8 +380,30 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     return Object.freeze(services);
   }
 
+  #requestFeatureRender(featureId) {
+    if (this.#surfaces.has(featureId)) return this.#surfaces.refresh(featureId);
+    if (this.#activeFeatureId === featureId && this.rendered) return this.render();
+  }
+
   #loggerFacade() {
     return Object.freeze({ debug, warn, error, isDebugEnabled });
+  }
+
+  #headerControlLabels() {
+    return {
+      label: game.i18n.localize("SIMONE_GM_PANEL.Actions.Label"),
+      detachActive: game.i18n.localize("SIMONE_GM_PANEL.Actions.DetachActive"),
+      popoutActive: game.i18n.localize("SIMONE_GM_PANEL.Actions.PopoutActive"),
+      reattachAll: game.i18n.localize("SIMONE_GM_PANEL.Actions.ReattachAll"),
+    };
+  }
+
+  #syncHeaderControls(root) {
+    const active = this.#registry.getFeature(this.#activeFeatureId);
+    syncHeaderControls(root, {
+      canDetach: Boolean(active) && !this.#surfaces.has(active.id),
+      hasDetached: this.#surfaces.size > 0,
+    });
   }
 
   #attachCoreListeners() {
@@ -245,10 +411,28 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     if (!(element instanceof HTMLElement)) return;
 
     const onNavigationClick = (event) => {
-      const target = event.target instanceof Element ? event.target.closest("[data-feature-id]") : null;
-      if (!(target instanceof HTMLElement)) return;
+      const panelAction = closestFrom(event.target, "[data-panel-action]");
+      if (panelAction) {
+        event.preventDefault();
+        const action = panelAction.dataset.panelAction;
+        if (["detach-active", "popout-active"].includes(action) && this.#activeFeatureId) {
+          void this.#surfaces.detach(this.#activeFeatureId, action === "popout-active" ? "external" : "internal");
+        } else if (action === "reattach-all") {
+          void this.#surfaces.reattachAll();
+        }
+        return;
+      }
+
+      const tab = closestFrom(event.target, "[data-feature-id]");
+      if (!tab) return;
       event.preventDefault();
-      void this.selectFeature(target.dataset.featureId);
+      const featureId = tab.dataset?.featureId;
+      if (typeof featureId !== "string" || !featureId) return;
+      if (this.#surfaces.has(featureId)) {
+        this.#surfaces.focus(featureId);
+        return;
+      }
+      void this.selectFeature(featureId);
     };
     element.addEventListener("click", onNavigationClick);
     this.#navigationCleanup = () => element.removeEventListener("click", onNavigationClick);
@@ -276,8 +460,10 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
   async #cleanupBoundFeature() {
     const cleanup = this.#boundFeatureCleanup;
-    this.#boundFeatureCleanup = null;
-    if (typeof cleanup === "function") await cleanup();
+    if (typeof cleanup === "function") {
+      await cleanup();
+      if (this.#boundFeatureCleanup === cleanup) this.#boundFeatureCleanup = null;
+    }
   }
 
   async #runFeatureCleanups(featureId) {

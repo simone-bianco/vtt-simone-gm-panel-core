@@ -1,12 +1,13 @@
 <nav class="sheet-tabs tabs sgmp-tabs" aria-roledescription="{{localize 'SHEETS.FormNavLabel'}}">
   {{#each tabs as |tab|}}
   <a
-    class="sgmp-tab-link{{#if tab.active}} active{{/if}}"
+    class="sgmp-tab-link{{#if tab.active}} active{{/if}}{{#if tab.detached}} sgmp-tab-detached{{/if}}"
     data-feature-id="{{tab.id}}"
-    title="{{localize tab.label}}"
+    title="{{#if tab.detached}}{{localize 'SIMONE_GM_PANEL.Detached.Marked'}} - {{/if}}{{localize tab.label}}"
   >
     {{#if tab.icon}}<i class="{{tab.icon}}" inert></i>{{/if}}
     <span class="sgmp-tab-label">{{localize tab.label}}</span>
+    {{#if tab.detached}}<i class="fa-solid fa-arrow-up-right-from-square sgmp-tab-badge" inert></i>{{/if}}
   </a>
   {{/each}}
 </nav>

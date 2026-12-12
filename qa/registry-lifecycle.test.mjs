@@ -175,7 +175,7 @@ test("core app renders empty state and cleans bind/deactivate lifecycle determin
     constructor() { this.element = rootElement; this.rendered = true; this.position = {}; }
     async _prepareContext() { return {}; }
     async _onRender() {}
-    async _onClose() { return "closed"; }
+    async _preClose() {}
     _getHeaderControls() { return [{ action: "close" }, { action: "other" }]; }
     bringToFront() {}
     async render() { this.renderCalls = (this.renderCalls ?? 0) + 1; return this; }
@@ -251,7 +251,7 @@ test("core app renders empty state and cleans bind/deactivate lifecycle determin
   await app._prepareContext({});
   assert.ok(events.indexOf("bound-cleanup:luck:1") < events.lastIndexOf("context:luck"), "bound cleanup must happen before rerender context");
   await app._onRender(firstContext, {});
-  await app._onClose({});
+  await app._preClose({});
 
   assert.equal(events.filter((item) => item === "activate:luck").length, 1);
   assert.equal(events.filter((item) => item === "activate:soundboards").length, 1);

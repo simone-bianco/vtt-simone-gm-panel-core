@@ -68,6 +68,7 @@ export async function openPanel() {
     app.bringToFront();
     return app;
   }
+  app.focusOnNextRender();
   await app.render({ force: true });
   return app;
 }
@@ -76,12 +77,16 @@ export async function refreshPanel() {
   const app = ensurePanel();
   if (!app) return null;
   await app.render({ force: true });
+  await app.refreshDetachedSurfaces();
   return app;
 }
 
 async function refresh({ featureId } = {}) {
   const app = ensurePanel();
   if (!app) return null;
-  if (featureId !== undefined) return app.selectFeature(featureId);
+  if (featureId !== undefined) {
+    if (app.isFeatureDetached(featureId)) return app.refreshDetachedFeature(featureId);
+    return app.selectFeature(featureId);
+  }
   return refreshPanel();
 }

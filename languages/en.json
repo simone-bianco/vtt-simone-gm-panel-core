@@ -1,25 +1,36 @@
 {
-  "SIMONE_GM_PANEL": {
-    "Title": "Simone GM Panel",
-    "EmptyState": "No GM Panel features are installed or active.",
-    "Settings": {
-      "Debug": {
-        "Name": "Debug mode",
-        "Hint": "Enable concise debug logging for the GM panel."
-      }
-    },
-    "Notifications": {
-      "MissingCore": "Required module \"simone-homebrew\" must be active for Simone GM Panel.",
-      "OnlyGM": "Simone GM Panel is available only to the GM.",
-      "TokenNotFound": "Token not found on the current scene. It may have been removed."
-    },
-    "Tokens": {
-      "Selected": "Selected tokens",
-      "Empty": "No tokens selected",
-      "PanTo": "Focus on {name}"
-    },
-    "Header": {
-      "CollapseHint": "Double-click header to collapse or expand"
-    }
-  }
+    "SIMONE_GM_PANEL":  {
+                            "Title":  "Simone GM Panel",
+                            "EmptyState":  "No GM Panel features are installed or active.",
+                            "Settings":  {
+                                             "Debug":  {
+                                                           "Name":  "Debug mode",
+                                                           "Hint":  "Enable concise debug logging for the GM panel."
+                                                       }
+                                         },
+                            "Notifications":  {
+                                                  "MissingCore":  "Required module \"simone-homebrew\" must be active for Simone GM Panel.",
+                                                  "OnlyGM":  "Simone GM Panel is available only to the GM.",
+                                                  "TokenNotFound":  "Token not found on the current scene. It may have been removed.",
+                                                  "CloseBlocked":  "Close blocked: a detached panel window is still open. Reattach or close it first."
+                                              },
+                            "Actions":  {
+                                            "Label":  "Panel windows",
+                                            "DetachActive":  "Detach inside Foundry",
+                                            "ReattachAll":  "Bring detached features back into the panel",
+                                            "PopoutActive":  "Open in a browser window"
+                                        },
+                            "Detached":  {
+                                             "Empty":  "Every feature is open in a separate window.",
+                                             "Marked":  "Open in a separate window"
+                                         },
+                            "Tokens":  {
+                                           "Selected":  "Selected tokens",
+                                           "Empty":  "No tokens selected",
+                                           "PanTo":  "Focus on {name}"
+                                       },
+                            "Header":  {
+                                           "CollapseHint":  "Double-click header to collapse or expand"
+                                       }
+                        }
 }

@@ -37,7 +37,7 @@ async function fixture() {
     },
     stubs: { [resolve(root, "scripts/debug.js")]: "export const error=(...args)=>globalThis.__error(...args);" },
   });
-  const app = { rendered: true, render: async (options) => renders.push(options) };
+  const app = { rendered: true, refreshSelection: async () => renders.push({parts:["selectedTokens"]}) };
   const controller = new namespace.GmPanelSelectedTokens(app);
   const fire = (name, ...args) => { for (const hook of hooks.values()) if (hook.name === name) hook.fn(...args); };
   const flush = async () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } await new Promise(setImmediate); };
