@@ -66,7 +66,19 @@ export function normalizePanelState(raw) {
     activeFeatureId: typeof value.activeFeatureId === "string" && value.activeFeatureId.trim()
       ? value.activeFeatureId.trim()
       : null,
+    featureSizes: normalizeFeatureSizes(value.featureSizes),
   };
+}
+
+function normalizeFeatureSizes(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).flatMap(([id, size]) => {
+    const width = Number(size?.width);
+    const height = Number(size?.height);
+    if (!/^[\w-]+$/u.test(id) || id === "__proto__" || id === "constructor") return [];
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return [];
+    return [[id, { width, height }]];
+  }));
 }
 
 function finiteNumber(value, fallback) {

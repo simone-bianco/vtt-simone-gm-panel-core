@@ -1,12 +1,12 @@
 import {
-  HEADER_COLLAPSED_HEIGHT,
   MODULE_ID,
   MODULE_TITLE_KEY,
 } from "../constants.js";
 import { debug, error, isDebugEnabled, warn } from "../debug.js";
-import { getPanelState, setPanelState } from "../settings.js";
-import { sanitizePosition } from "./gm-panel-position.js";
+import { getPanelState } from "../settings.js";
+import { getDockedPosition, GmPanelWindowState } from "./gm-panel-window-state.js";
 import { getContentElement, getFrameElement, getHeaderElement } from "./gm-panel-app-dom.js";
+import { prepareBookmarks } from "./gm-panel-bookmarks.js";
 import { insertHeaderControls, syncHeaderControls } from "./gm-panel-header-controls.js";
 import { FEATURE_PARTS } from "./gm-panel-parts.js";
 import { GmPanelSelectedTokens } from "./gm-panel-selected-tokens.js";
@@ -22,6 +22,7 @@ function closestFrom(target, selector) {
 
 export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) {
   static get DEFAULT_OPTIONS() {
+    const state = getPanelState();
     return {
       id: MODULE_ID,
       classes: ["simone-gm-panel-app"],
@@ -34,7 +35,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
         resizable: true,
         contentClasses: ["sgmp-window-content"],
       },
-      position: sanitizePosition(getPanelState()),
+      position: getDockedPosition(state, state.activeFeatureId, state.collapsed),
     };
   }
 
@@ -48,7 +49,9 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
   #registry;
   #surfaces;
   #activeFeatureId = null;
+  #visibleFeatureId = null;
   #collapsed = false;
+  #windowState;
   #activatedFeatureIds = new Set();
   #featureCleanups = new Map();
   #boundFeatureCleanup = null;
@@ -64,6 +67,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     this.#registry = registry;
     this.#surfaces = new GmPanelSurfaceWindows(this);
     const state = getPanelState();
+    this.#windowState = new GmPanelWindowState(state);
     this.#activeFeatureId = state.activeFeatureId;
     this.#collapsed = state.collapsed === true;
   }
@@ -186,13 +190,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     const dockedFeatures = features.filter((feature) => !this.#surfaces.has(feature.id));
     const active = this.#registry.getFeature(this.#activeFeatureId);
 
-    context.tabs = features.map((feature) => ({
-      id: feature.id,
-      label: feature.labelKey,
-      icon: feature.icon,
-      active: feature.id === this.#activeFeatureId,
-      detached: this.#surfaces.has(feature.id),
-    }));
+    context.tabs = prepareBookmarks(features, this.#activeFeatureId, (id) => this.#surfaces.has(id));
     context.activeFeatureId = this.#activeFeatureId;
     context.hasFeatures = dockedFeatures.length > 0;
     context.hasDetached = this.#surfaces.size > 0;
@@ -286,6 +284,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
   setPosition(position) {
     const next = super.setPosition(position);
+    this.#windowState.capture(this.getPosition(), this.#visibleFeatureId, this.#collapsed);
     this.#persistStateDebounced();
     return next;
   }
@@ -479,38 +478,18 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
     frame.classList.toggle("sgmp-collapsed", this.#collapsed);
     content.hidden = this.#collapsed;
-    if (this.#collapsed) {
-      const current = this.getPosition() ?? getPanelState();
-      super.setPosition({
-        left: current.left,
-        top: current.top,
-        width: current.width,
-        height: HEADER_COLLAPSED_HEIGHT,
-      });
-      return;
-    }
-
-    super.setPosition(sanitizePosition(getPanelState()));
+    super.setPosition(this.#windowState.position(this.#activeFeatureId, this.#collapsed));
+    this.#visibleFeatureId = this.#activeFeatureId;
   }
 
   getPosition() {
-    const frame = getFrameElement(this);
-    if (!(frame instanceof HTMLElement)) return null;
-    const rect = frame.getBoundingClientRect();
-    return { top: rect.top, left: rect.left, width: rect.width, height: rect.height };
+    const position = getFrameElement(this)?.getBoundingClientRect();
+    if (!position) return null;
+    const { top, left, width, height } = position;
+    return { top, left, width, height };
   }
 
-  async #persistState() {
-    const position = this.getPosition();
-    if (!position) return;
-    const previous = getPanelState();
-    await setPanelState({
-      top: position.top,
-      left: position.left,
-      width: position.width,
-      height: this.#collapsed ? previous.height : position.height,
-      collapsed: this.#collapsed,
-      activeFeatureId: this.#activeFeatureId,
-    });
+  #persistState() {
+    return this.#windowState.persist(this.#activeFeatureId, this.#collapsed);
   }
 }

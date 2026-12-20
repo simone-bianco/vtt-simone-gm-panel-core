@@ -39,7 +39,13 @@
   background: radial-gradient(ellipse at top right, rgba(216, 167, 79, 0.065), transparent 62%), var(--sgmp-surface);
 }
 
-.simone-gm-panel-app.sgmp-collapsed .window-content {
+.application.simone-gm-panel-app.sgmp-collapsed {
+  min-height: var(--header-height);
+  max-height: var(--header-height);
+}
+
+.simone-gm-panel-app.sgmp-collapsed .window-content,
+.simone-gm-panel-app.sgmp-collapsed .window-resize-handle {
   display: none;
 }
 
@@ -116,6 +122,11 @@
   overflow-wrap: anywhere;
   white-space: normal;
   writing-mode: horizontal-tb;
+}
+
+.simone-gm-panel-app .sgmp-tab-label-short {
+  font-size: 0.47rem;
+  white-space: nowrap;
 }
 
 .simone-gm-panel-app .sgmp-tab-link.sgmp-tab-detached {

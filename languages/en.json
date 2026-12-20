@@ -1,6 +1,17 @@
 {
     "SIMONE_GM_PANEL":  {
                             "Title":  "Simone GM Panel",
+                            "Bookmarks": {
+                                "luck": "luck",
+                                "soundboards": "snd",
+                                "countdown": "cnt",
+                                "days": "days",
+                                "groups": "grps",
+                                "forge-world-effects": "efx",
+                                "options": "opt",
+                                "time": "time",
+                                "players": "plrs"
+                            },
                             "EmptyState":  "No GM Panel features are installed or active.",
                             "Settings":  {
                                              "Debug":  {
