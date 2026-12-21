@@ -38,16 +38,36 @@ export class GmPanelSurfaceWindows {
 
   async detach(featureId, mode = "internal") {
     if (!["internal", "external"].includes(mode)) return;
-    await this.#enqueue(featureId, () => this.#detachNow(featureId, mode));
+    await this.#enqueue(featureId, () => this.#detachNow(featureId, mode, { restoring: false }));
+  }
+
+  async restoreMany(featureIds) {
+    const ids = Array.isArray(featureIds)
+      ? featureIds.filter((id) => typeof id === "string" && id)
+      : [];
+    if (!ids.length) return;
+    await this.#enqueue("restore", async () => {
+      for (const id of ids) {
+        if (this.#closing) return;
+        await this.#detachNow(id, "internal", { restoring: true });
+      }
+    });
   }
 
   async reattach(featureId) {
-    await this.#enqueue(featureId, () => this.#reattachNow(featureId));
+    await this.#enqueue(featureId, () => this.#reattachNow(featureId, { persist: true }));
   }
 
   async reattachAll() {
     await this.#enqueue("all", async () => {
-      for (const id of this.featureIds) await this.#reattachNow(id);
+      const closedIds = [];
+      for (const id of this.featureIds) {
+        if (await this.#reattachNow(id, { persist: false, restore: false })) closedIds.push(id);
+      }
+      if (closedIds.length) {
+        await this.#host.setFeaturesDetached?.(closedIds, false);
+        if (!this.#closing && this.#host.rendered) await this.#host.restoreFeature(closedIds.at(-1));
+      }
     });
   }
 
@@ -121,11 +141,14 @@ export class GmPanelSurfaceWindows {
     return next;
   }
 
-  async #detachNow(featureId, mode) {
+  async #detachNow(featureId, mode, { restoring = false } = {}) {
     const existing = this.#windows.get(featureId);
     if (existing) {
       if (mode === "external" && !existing.window?.windowId) await this.#popout(existing, featureId);
-      this.focus(featureId);
+      if (!restoring) {
+        await this.#host.setFeatureDetached?.(featureId, true);
+        this.focus(featureId);
+      }
       return;
     }
 
@@ -134,7 +157,7 @@ export class GmPanelSurfaceWindows {
 
     const createFeatureWindow = this.#createWindowFactory();
     if (!createFeatureWindow) {
-      this.#host.notifyDetachUnavailable();
+      if (!restoring) this.#host.notifyDetachUnavailable();
       return;
     }
 
@@ -153,7 +176,7 @@ export class GmPanelSurfaceWindows {
       });
     } catch (cause) {
       error(`GM Panel surface unavailable: ${feature.id}`, cause);
-      this.#host.notifyDetachUnavailable();
+      if (!restoring) this.#host.notifyDetachUnavailable();
       return;
     }
     this.#windows.set(feature.id, surface);
@@ -165,6 +188,7 @@ export class GmPanelSurfaceWindows {
       if (this.#closing || this.#windows.get(feature.id) !== surface) throw new Error("GM Panel transfer cancelled");
       await surface.render({ force: true });
       if (!surface.rendered || this.#closing || this.#windows.get(feature.id) !== surface) throw new Error("GM Panel surface unavailable");
+      if (!restoring) await this.#host.setFeatureDetached?.(feature.id, true);
       if (mode === "external") await this.#popout(surface, feature.id);
     } catch (cause) {
       error(`GM Panel surface failed to render: ${feature.id}`, cause);
@@ -195,9 +219,9 @@ export class GmPanelSurfaceWindows {
     catch (cause) { debug(`GM Panel surface kept internal: ${featureId}`, cause); }
   }
 
-  async #reattachNow(featureId) {
+  async #reattachNow(featureId, { persist = false, restore = true } = {}) {
     const surface = this.#windows.get(featureId);
-    if (!surface) return;
+    if (!surface) return false;
     // Keep ownership through cleanup so concurrent host refresh cannot bind the same feature.
     // Native close removes the surface from its popup; do not move it first.
     try {
@@ -205,9 +229,11 @@ export class GmPanelSurfaceWindows {
     } catch (cause) {
       error(`GM Panel surface failed to reattach: ${featureId}`, cause);
     }
-    if (surface.rendered || surface.element?.isConnected) return;
+    if (surface.rendered || surface.element?.isConnected) return false;
     if (this.#windows.get(featureId) === surface) this.#windows.delete(featureId);
-    if (!this.#closing && this.#host.rendered) await this.#host.restoreFeature(featureId);
+    if (persist && !this.#closing) await this.#host.setFeatureDetached?.(featureId, false);
+    if (restore && !this.#closing && this.#host.rendered) await this.#host.restoreFeature(featureId);
+    return true;
   }
 
   async #refreshNow(featureId) {
@@ -215,10 +241,10 @@ export class GmPanelSurfaceWindows {
     if (!surface?.rendered) return;
     try {
       await surface.render();
-      if (!surface.rendered) await this.#reattachNow(featureId);
+      if (!surface.rendered) await this.#reattachNow(featureId, { persist: false });
     } catch (cause) {
       error(`GM Panel surface refresh failed: ${featureId}`, cause);
-      await this.#reattachNow(featureId);
+      await this.#reattachNow(featureId, { persist: false });
     }
   }
 
@@ -234,8 +260,9 @@ export class GmPanelSurfaceWindows {
   async #reattachAfterClose(featureId) {
     if (this.#windows.has(featureId)) return;
     if (this.#closing) return;
-    if (!this.#host.rendered) return;
     try {
+      await this.#host.setFeatureDetached?.(featureId, false);
+      if (!this.#host.rendered) return;
       await this.#host.restoreFeature(featureId);
     } catch (cause) {
       error(`GM Panel surface reattach failed: ${featureId}`, cause);

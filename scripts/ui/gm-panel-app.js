@@ -59,6 +59,8 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
   #navigationCleanup = null;
   #headerCleanup = null;
   #selectedTokens = new GmPanelSelectedTokens(this);
+  #pendingRestoreIds = [];
+  #restorePromise = null;
   #persistStateDebounced = foundry.utils.debounce(() => void this.#persistState(), 250);
 
   constructor({ registry, ...options } = {}) {
@@ -68,6 +70,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     this.#surfaces = new GmPanelSurfaceWindows(this);
     const state = getPanelState();
     this.#windowState = new GmPanelWindowState(state);
+    this.#pendingRestoreIds = this.#windowState.detachedFeatureIds;
     this.#activeFeatureId = state.activeFeatureId;
     this.#collapsed = state.collapsed === true;
   }
@@ -123,6 +126,28 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
 
   notifyDetachUnavailable() {
     ui.notifications?.error(game.i18n.localize("SIMONE_GM_PANEL.Notifications.MissingCore"));
+  }
+
+  setFeatureDetached(featureId, detached) {
+    return this.setFeaturesDetached([featureId], detached);
+  }
+
+  setFeaturesDetached(featureIds, detached) {
+    if (!this.#windowState.setFeaturesDetached(featureIds, detached)) return Promise.resolve(false);
+    return this.#persistState();
+  }
+
+  async restoreDetachedFeatures() {
+    if (this.#restorePromise) return this.#restorePromise;
+    if (!this.rendered || !this.#pendingRestoreIds.length) return this;
+    const ids = this.#pendingRestoreIds.filter((id) => this.#registry.getFeature(id) && !this.#surfaces.has(id));
+    this.#pendingRestoreIds = [];
+    if (!ids.length) return this;
+    this.#restorePromise = this.#surfaces.restoreMany(ids).finally(() => {
+      this.#restorePromise = null;
+    });
+    await this.#restorePromise;
+    return this;
   }
 
   async detachFeature(featureId, mode = "internal") {
@@ -241,6 +266,11 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
       this.#focusPending = false;
       this.bringToFront();
     }
+    if (this.#pendingRestoreIds.length && !this.#restorePromise) {
+      queueMicrotask(() => {
+        if (this.rendered && this.#pendingRestoreIds.length) void this.restoreDetachedFeatures();
+      });
+    }
     debug("Panel rendered", { activeFeatureId: this.#activeFeatureId, collapsed: this.#collapsed });
   }
 
@@ -278,6 +308,7 @@ export class SimoneGmPanelApp extends HandlebarsApplicationMixin(ApplicationV2) 
     }
     this.#activatedFeatureIds.clear();
 
+    this.#pendingRestoreIds = this.#windowState.detachedFeatureIds;
     await this.#persistState();
     return super._preClose(options);
   }

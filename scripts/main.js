@@ -70,6 +70,7 @@ export async function openPanel() {
   }
   app.focusOnNextRender();
   await app.render({ force: true });
+  await app.restoreDetachedFeatures?.();
   return app;
 }
 

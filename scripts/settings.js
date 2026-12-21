@@ -67,7 +67,22 @@ export function normalizePanelState(raw) {
       ? value.activeFeatureId.trim()
       : null,
     featureSizes: normalizeFeatureSizes(value.featureSizes),
+    detachedFeatureIds: normalizeDetachedFeatureIds(value.detachedFeatureIds),
   };
+}
+
+function normalizeDetachedFeatureIds(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || !/^[\w-]+$/u.test(entry)) continue;
+    if (entry === "__proto__" || entry === "constructor" || entry === "prototype") continue;
+    if (seen.has(entry)) continue;
+    seen.add(entry);
+    result.push(entry);
+  }
+  return result;
 }
 
 function normalizeFeatureSizes(value) {
