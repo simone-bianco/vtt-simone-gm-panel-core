@@ -144,6 +144,7 @@ async function fixture() {
   const contentElement = new FakeElement();
   const frameElement = new FakeElement();
   const persisted = [];
+  let storedState = { top: 10, left: 20, width: 400, height: 300, collapsed: false, activeFeatureId: "luck", detachedFeatureIds: [] };
 
   class ApplicationV2 {
     constructor() {
@@ -189,8 +190,11 @@ async function fixture() {
       HTMLElement: FakeElement,
       Element: FakeElement,
       ui: { notifications: { error: (message) => observations.notifications.push(message) } },
-      __getState: () => ({ top: 10, left: 20, width: 400, height: 300, collapsed: false, activeFeatureId: "luck" }),
-      __setState: async (state) => { persisted.push(state); },
+      __getState: () => structuredClone(storedState),
+      __setState: async (state) => {
+        storedState = structuredClone(state);
+        persisted.push(structuredClone(state));
+      },
       __root: rootElement,
       __header: headerElement,
       __content: contentElement,
@@ -211,7 +215,7 @@ async function fixture() {
   const initialContext = await app._prepareContext({});
   await app._onRender(initialContext, {});
 
-  return { app, observations, registry, rootElement, persisted };
+  return { app, observations, registry, rootElement, persisted, AppClass: appNs.SimoneGmPanelApp };
 }
 
 async function flush() {
@@ -628,4 +632,49 @@ test("resolved close without teardown must not return ownership to the GM host",
   await app.reattachFeature("luck");assert.equal(app.isFeatureDetached("luck"),true);
   await app.close();assert.equal(app.rendered,true);assert.equal(app.isFeatureDetached("luck"),true);
   surface.close=close;await app.close();assert.equal(app.rendered,false);assert.equal(app.isFeatureDetached("luck"),false);
+});
+
+test("detached features persist across host close and reload as internal surfaces until user reattaches", async () => {
+  const { app, observations, registry, persisted, AppClass } = await fixture();
+  await app.detachFeature("luck", "external");
+  assert.deepEqual(persisted.at(-1).detachedFeatureIds, ["luck"]);
+  assert.equal(observations.windows[0].popoutCalls, 1);
+
+  // Closing the host (or refreshing) keeps detachedFeatureIds intact.
+  await app.close();
+  assert.equal(app.isFeatureDetached("luck"), false);
+  assert.deepEqual(persisted.at(-1).detachedFeatureIds, ["luck"]);
+
+  // Fresh app instance simulates page reload.
+  const reopened = new AppClass({ registry });
+  await reopened.render({ force: true });
+  await reopened.restoreDetachedFeatures();
+  await flush();
+
+  assert.equal(reopened.isFeatureDetached("luck"), true);
+  assert.equal(observations.windows.at(-1).popoutCalls, 0, "reload restores internally to avoid popup blockers");
+
+  // User closing the window via native X removes it from persisted state.
+  await observations.windows.at(-1).close();
+  await flush();
+  assert.equal(reopened.isFeatureDetached("luck"), false);
+  assert.deepEqual(persisted.at(-1).detachedFeatureIds, []);
+
+  // Reattach all clears every detached feature in the first persisted write.
+  await reopened.detachFeature("luck");
+  await reopened.detachFeature("soundboards");
+  const writesBeforeReattachAll = persisted.length;
+  await reopened.reattachAllFeatures();
+  const reattachWrites = persisted.slice(writesBeforeReattachAll);
+  assert.ok(reattachWrites.length >= 1);
+  assert.deepEqual(reattachWrites[0].detachedFeatureIds, []);
+  assert.ok(reattachWrites.every((entry) => entry.detachedFeatureIds.length === 0));
+});
+
+test("failed detach does not persist a detached feature id", async () => {
+  const { app, observations, persisted } = await fixture();
+  observations.failRenderFor = "simone-gm-panel-feature-luck";
+  await app.detachFeature("luck");
+  assert.equal(app.isFeatureDetached("luck"), false);
+  assert.equal(persisted.some((state) => state.detachedFeatureIds?.includes("luck")), false);
 });

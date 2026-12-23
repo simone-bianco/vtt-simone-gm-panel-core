@@ -422,3 +422,19 @@ test("Luck and Sounds initialization are single-flight across concurrent callers
   await soundsFirst;
   assert.equal(soundsCounts.adopt, 1);
 });
+
+test("core normalizePanelState sanitizes detachedFeatureIds alongside featureSizes", async () => {
+  const { namespace } = await loadCoreSettings({ user: createUser() });
+  const normalized = namespace.normalizePanelState({
+    top: 10,
+    left: 20,
+    width: 500,
+    height: 400,
+    featureSizes: { luck: { width: 510, height: 420 } },
+    detachedFeatureIds: ["luck", "sounds", "luck", "__proto__", "constructor", "bad id", "", 42, "countdown"],
+  });
+  assert.deepEqual(structuredClone(normalized.featureSizes), { luck: { width: 510, height: 420 } });
+  assert.deepEqual([...normalized.detachedFeatureIds], ["luck", "sounds", "countdown"]);
+  assert.deepEqual([...namespace.normalizePanelState({}).detachedFeatureIds], []);
+  assert.deepEqual([...namespace.normalizePanelState({ detachedFeatureIds: "luck" }).detachedFeatureIds], []);
+});
